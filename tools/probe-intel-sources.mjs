@@ -30,7 +30,7 @@ async function hit(name, url, init, parse) {
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), TIMEOUT);
   try {
-    const res = await fetch(url, Object.assign({ signal: ctl.signal, headers: Object.assign({ 'user-agent': UA }, (init && init.headers) || {}) }, init || {}));
+    const res = await fetch(url, Object.assign({ signal: ctl.signal }, init || {}, { headers: Object.assign({ 'user-agent': UA }, (init && init.headers) || {}) }));
     const body = await res.text();
     const ms = Date.now() - started;
     let parsed = null;

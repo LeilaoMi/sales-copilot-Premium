@@ -169,7 +169,12 @@ function deps(fetchFn, extra) {
   body = await resp.json();
   check('标签被剥掉', body.items.some(i => i.title === '迈瑞采购alert(1)'));
   check('未来一年以上的日期被丢弃', !body.items.some(i => /^20(77|99)/.test(i.date)));
+  /* 这一条以前会误过：javascript:alert(1) 被拼成「https://www.ggzy.gov.cnjavascript:alert(1)」，
+   * 前缀检查照样通过。现在先验原始协议，脏链接就应该是空串。 */
+  const dirtyItem = body.items.find(i => i.title === '迈瑞采购alert(1)');
+  check('javascript: 链接被清空', !!dirtyItem && dirtyItem.url === '');
   check('非 http 链接被清空', body.items.every(i => i.url === '' || /^https?:\/\//.test(i.url)));
+  check('相对详情路径仍拼到平台', body.items.some(i => i.url === 'https://www.ggzy.gov.cn/information/deal/html/y.html'));
   check('空标题被丢弃', body.items.every(i => i.title));
 
   /* ========== 7. 去重 ========== */

@@ -84,13 +84,32 @@ function safeUrl(u) {
   const s = String(u == null ? '' : u).trim();
   return /^https?:\/\//i.test(s) ? s.slice(0, 500) : '';
 }
+/* 先验原始链接，再决定是否拼站点：绝对地址原样用，`/path` 拼到平台上，
+ * `//host/path` 补协议；`javascript:` 之类的脏值一律清空。
+ * 直接 GGZY.site + raw 会把 javascript:alert(1) 拼成
+ * 「https://www.ggzy.gov.cnjavascript:alert(1)」这种仍然通过 http 前缀检查的假地址，
+ * 也会把上游给的绝对地址拼坏。 */
+function siteUrl(site, raw) {
+  const s = String(raw == null ? '' : raw).trim();
+  if (!s) return '';
+  if (/^https?:\/\//i.test(s)) return safeUrl(s);
+  if (s.slice(0, 2) === '//') return safeUrl(`https:${s}`);
+  if (s.charAt(0) === '/') return safeUrl(site + s);
+  return '';
+}
 /* 只留标题里真的含检索词的条目。两家平台都是标题检索：全国平台按字面匹配，
  * 广东平台按字模糊匹配，不过滤的话一条「瑞龙路」也能混进「迈瑞」的简报。 */
 function relevant(title, q) {
   return norm(title).includes(norm(q));
 }
 async function readJson(res, who) {
-  try { return await res.json(); } catch { throw new Error(who + '返回的不是 JSON'); }
+  try { return await res.json(); }
+  catch (e) {
+    /* 响应头到了、正文读超时：中止错误要原样抛给 runSource，才会标成 timeout，
+     * 而不是一句「返回的不是 JSON」把真正的原因盖掉。 */
+    if (e && e.name === 'AbortError') throw e;
+    throw new Error(who + '返回的不是 JSON');
+  }
 }
 function json(obj, status) {
   return new Response(JSON.stringify(obj), {
@@ -123,7 +142,7 @@ async function loadGgzy(q, ctx) {
   if (j.code !== 200) throw new Error('全国平台返回码 ' + j.code + (j.message ? '：' + j.message : ''));
   return pick((j.data && j.data.records) || [], q, ctx, r => ({
     title: text(r.title, 200),
-    url: safeUrl(GGZY.site + String(r.url || '')),
+    url: siteUrl(GGZY.site, r.url),
     date: isoDay(r.publishTime),
     region: text(r.provinceText || r.cityText, 40),
     type: [text(r.businessTypeText, 20), text(r.informationTypeText, 20)].filter(Boolean).join(' · ')
@@ -148,7 +167,7 @@ async function loadGd(q, ctx) {
     title: text(r.noticeTitle, 200),
     /* 列表接口不给详情链接（linkUrl 实测恒为 null），与其拼一个没验证过的路由，
      * 不如留空，前端只标平台名，销售自己在平台里按标题搜。 */
-    url: safeUrl(r.linkUrl),
+    url: siteUrl(GD.site, r.linkUrl),
     date: isoDay(r.publishDate),
     region: text(r.regionName || r.siteName, 40),
     type: [text(r.noticeSecondTypeDesc, 20), text(r.datasetName || r.noticeTypeDesc, 20)].filter(Boolean).join(' · ')

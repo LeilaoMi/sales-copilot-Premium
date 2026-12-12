@@ -315,6 +315,7 @@
     const isIntel = ($('#ai-scenario') || {}).value === 'intel';
     const hasCustomer = !!($('#ai-customer') || {}).value;
     wrap.hidden = !isIntel || hasCustomer;
+    filters.ai.savedTemp = null;
     if (wrap.hidden) showSaveCustomer(false);
   }
 
@@ -1583,7 +1584,8 @@
       const tempIndustry = readVal('ai-temp-industry');
       /* 选了客户就以客户档案为准，临时公司名一律不生效——否则两份公司名
        * 同时进提示词，模型会把 A 公司的商机写到 B 公司头上。 */
-      const temp = (!customerId && tempName) ? { name: tempName, industry: tempIndustry } : null;
+      /** @type {{name: string, industry: string}|null} */
+      const temp = (scenario === 'intel' && !customerId && tempName) ? { name: tempName, industry: tempIndustry } : null;
       filters.ai = { scenario, customerId, tempName, tempIndustry };
       const out = $('#ai-output');
       out.value = '正在生成，请稍候…';
@@ -1604,8 +1606,14 @@
         window._lastPrompt = prompt;
         const text = await AI.ask(prompt);
         out.value = text;
-        /* 临时公司名生成成功后，才给「存为新客户」：没生成出来之前建了也是一条空档案 */
-        if (temp) showSaveCustomer(true, temp.name);
+        /* 临时公司名生成成功后，才给「存为新客户」：没生成出来之前建了也是一条空档案。
+         * 只认「作战简报 + 没选客户」的请求；等待期间切了场景或选了客户就不显示，
+         * 免得旧请求回来又把按钮亮出来。公司名和行业取生成时的快照，
+         * 用户之后改了输入也不会让「存为新客户 · A」存成 B。 */
+        if (temp && $('#ai-scenario')?.value === 'intel' && !$('#ai-customer')?.value) {
+          filters.ai.savedTemp = temp;
+          showSaveCustomer(true, temp.name);
+        }
       } catch (e) {
         out.value = '';
         toast('生成失败：' + e.message + '（可点击「复制提示词」手动到 AI 工具生成）', 'err');
@@ -1624,15 +1632,18 @@
      * 不直接 insert：销售往往要顺手补电话、联系人、分级，跳过表单就只能在客户库里
      * 找回来再改一遍。这里把已填的公司名和行业带进新建客户弹窗，只补几项就存。 */
     'ai-save-customer': () => {
-      const name = readVal('ai-temp-name') || filters.ai.tempName || '';
-      if (!name) { toast('先在上面填公司名', 'err'); return; }
+      /* 用生成成功时的快照，不读输入框：用户在生成后把 A 改成 B，
+       * 按钮写的还是 A，存下来也必须是 A 的简报、A 的行业。 */
+      const t = filters.ai.savedTemp || null;
+      const name = String(t?.name || '').trim();
+      if (!name) { toast('先生成一份临时公司的简报，再存为新客户', 'err'); return; }
       const exists = S.list('customers').find(c => (c.name || '').trim() === name);
       if (exists) {
         toast('客户库里已有「' + name + '」，直接打开档案', 'ok');
         customerForm(exists);
         return;
       }
-      const industry = readVal('ai-temp-industry') || filters.ai.tempIndustry || '';
+      const industry = String(t?.industry || '').trim();
       const matched = guessIndustry(industry);
       customerForm(null, {
         name: name,
