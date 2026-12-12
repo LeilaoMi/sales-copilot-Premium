@@ -30,9 +30,12 @@ jobs:
         with:
           node-version: "20"
 
-      - name: 语法检查（所有 .js）
+      # functions/ 是 Cloudflare Pages Functions，必须用 ESM 导出；
+      # node --check 按 CJS 解析会把 export 当语法错误。那份逻辑
+      # 由下面的 tools/test-intel-api.mjs 直接 import 验证，比 --check 更强。
+      - name: 语法检查（所有 .js，Pages Functions 除外）
         run: |
-          git ls-files '*.js' | while read -r f; do node --check "$f" || { echo "语法错误: $f"; exit 1; }; done
+          git ls-files '*.js' | grep -v '^functions/' | while read -r f; do node --check "$f" || { echo "语法错误: $f"; exit 1; }; done
 
       - name: 单元测试
         run: node tools/test.js
@@ -60,6 +63,12 @@ jobs:
 
       - name: 会话情报（规则版）测试
         run: node tools/test-digest.js
+
+      - name: 情报聚合（/api/intel）测试
+        run: node tools/test-intel-api.mjs
+
+      - name: AI 联网情报与临时公司名测试
+        run: node tools/test-intel.js
 
       - name: 健康度测试
         run: node tools/test-health.js

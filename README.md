@@ -7,7 +7,7 @@
 > 跑在浏览器里的个人销售作战台：本地优先、断网可用、可安装到主屏幕，按需开启 Supabase 云同步和团队看板。
 
 - 线上地址：<https://sales.leilaomi.cc.cd>（Cloudflare Pages，`main` 分支合并后自动部署）
-- 当前版本：**1.0.2**，变更见 [CHANGELOG.md](CHANGELOG.md)
+- 当前版本：**1.1.0**，变更见 [CHANGELOG.md](CHANGELOG.md)
 - 技术栈：原生 HTML / CSS / JavaScript，无框架、无 CDN、无运行时 npm 依赖
 - 规模：`js/` 下 18 个模块（17 个由 `index.html` 按顺序加载），另有零依赖 Node 同步服务；代码约 1.56 万行
 
@@ -185,7 +185,7 @@ SYNC_TOKEN=至少16位的随机串 node server/server.js  # 专属模式
 
 豆包、讯飞星火、Groq、Cerebras、SambaNova 五家的接口不允许浏览器直连（CORS），下拉里有标记。
 
-**联网增强（选填）**：另填一个 Tavily Key，「客户作战简报」会并行查询公司动态和行业趋势，来源随简报列出；不填则纯模型生成并标注「待核实」。
+**联网增强（选填）**：「客户作战简报」可以先联网再写。部署在 Cloudflare Pages 上时不用任何密钥，会去全国公共资源交易平台与广东省公共资源交易平台查这家公司的招采公告；另填一个 Tavily Key 还会并行查公司动态和行业趋势，来源随简报列出。都没配也能用，纯模型生成并标注「待核实」。
 
 ### 4.7 周报与陪练
 
@@ -258,8 +258,7 @@ Supabase 地址与 publishable key 内置在 `js/core/auth.js` 的 `DEFAULT_CLOU
 
 | 目标 | 方式 | 同步 |
 |---|---|---|
-| Cloudflare Pages（线上在用） | 连接 GitHub：构建命令 `node tools/build.js --pages`，输出目录 `public` | Supabase |
-| Vercel | 导入仓库，Framework 选 Other，Build Command 留空（`vercel.json` 已配好） | Supabase |
+| Cloudflare Pages（线上在用） | 连接 GitHub：构建命令 `node tools/build.js --pages`，输出目录 `public` | Supabase || Vercel | 导入仓库，Framework 选 Other，Build Command 留空（`vercel.json` 已配好） | Supabase |
 | 腾讯云 EdgeOne Pages | 见 [deploy/edgeone/README.md](deploy/edgeone/README.md)，云函数 + Blob 提供 `/api/sync` | 自建接口 |
 | 自有服务器 | `node server/server.js`，或 `deploy/Dockerfile`、`deploy/sales-copilot.service` | 两种都行 |
 
@@ -270,6 +269,7 @@ Supabase 地址与 publishable key 内置在 `js/core/auth.js` 的 `DEFAULT_CLOU
 ### 6.2 线上站点
 
 - 地址 <https://sales.leilaomi.cc.cd>，合并到 `main` 后由 Cloudflare Pages 自动构建部署，约 1 分钟生效。`*.pages.dev` 地址只作预览。
+- 仓库根的 `functions/api/intel.js` 是 Pages Function，提供只读的 `GET /api/intel?q=公司名`（招采情报聚合）。它不鉴权、不存数据，`public/` 里没有它，部署时由 Pages 按项目根的 `functions/` 目录自动打包。
 - 安全头（CSP、`X-Frame-Options` 等）和缓存规则在 `deploy/_headers`；`sw.js`、`index.html`、根路径不缓存。
 - 该域名已关闭会向页面注入脚本的 JavaScript Detections，否则会与 CSP 冲突（设置作用于整个 `leilaomi.cc.cd` 区域）。
 - 已有数据库升级时，按日期顺序执行 `db/migrations/` 下的迁移；新建库只需执行 `db/supabase.sql`。
@@ -404,6 +404,9 @@ node tools/test-minor.js      # 其余细节修复
 node tools/test-version.js    # 版本号三处一致、LICENSE 存在
 node tools/test-sw.js         # 离线缓存与安卓通知
 node tools/test-edgeone.mjs   # EdgeOne 适配器
+node tools/test-intel.js      # 联网情报三路聚合与降级、临时公司名提示词
+node tools/test-intel-api.mjs # /api/intel：上游解析、错误隔离、超时、缓存、去重
+node tools/probe-intel-sources.mjs [关键词]  # 手动实测招采平台可达性（会打真实接口，不进 CI）
 node deploy/edgeone/prepare.js --check       # EdgeOne 同步协议副本是否最新
 (cd tools/rls && npm install && npm test)    # 数据库权限（PGlite 内存 Postgres）
 ```

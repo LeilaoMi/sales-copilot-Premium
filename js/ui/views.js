@@ -1512,6 +1512,10 @@ window.Views = (() => {
     const custOptions = ['<option value="">选择客户（可选）</option>'].concat(
       customers.map(c => `<option value="${E(c.id)}" ${ctx.customerId === c.id ? 'selected' : ''}>${E(c.name)} ${c.contact ? '（' + E(c.contact) + '）' : ''}</option>`)).join('');
     const hasKey = !!(S.state.settings.ai && S.state.settings.ai.key);
+    /* 临时公司名只在「客户作战简报 + 没选客户」时露出来：
+     * 选了客户就该用客户档案里的公司名，两个输入框并排摆着只会让人不知道该填哪个。
+     * 显隐由 ui.js 的 reflectIntelTemp() 管（切场景、切客户都要跟着变）。 */
+    const showTemp = ctx.scenario === 'intel' && !ctx.customerId;
     return `
     <div class="card">
       <div class="card-head">
@@ -1537,6 +1541,13 @@ window.Views = (() => {
             <label>客户（非必填，选客户后 AI 会带入画像和最近跟进）</label>
             <select id="ai-customer">${custOptions}</select>
           </div>
+          <div class="field" id="ai-temp-field"${showTemp ? '' : ' hidden'}>
+            <label>临时公司名（没建档也能直接查）</label>            <input id="ai-temp-name" type="text" maxlength="40" value="${E(ctx.tempName || '')}"
+              placeholder="例：迈瑞（填品牌或简称，招采公告按标题匹配）">
+            <input id="ai-temp-industry" type="text" maxlength="40" value="${E(ctx.tempIndustry || '')}"
+              placeholder="行业 / 关键词（可选），例：医疗器械" style="margin-top:6px">
+            <div class="hint" style="margin-top:4px">只对「客户作战简报」生效。生成后会多一个「存为新客户」，一键建到客户库。</div>
+          </div>
           <div class="field">
             <label>补充要求</label>
             <textarea id="ai-extra" rows="2" placeholder="例：语气客气一点 / 突出 ROI / 催单但不显得急"></textarea>
@@ -1551,6 +1562,7 @@ window.Views = (() => {
           <textarea id="ai-output" style="flex:1;min-height:180px" placeholder="点击「生成」后内容会出现在这里。你可以直接编辑，再复制或存入话术库。"></textarea>
           <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px">
             <button class="btn" data-action="ai-copy-result">复制结果</button>
+            <button class="btn" data-action="ai-save-customer" hidden>存为新客户</button>
             <button class="btn" data-action="ai-save-script">存到话术库</button>
           </div>
         </div>
@@ -1566,7 +1578,8 @@ window.Views = (() => {
         <div><b>输单复盘</b><p class="small muted">读取所有输单记录，归纳输单原因分布，给出 3 条可执行的改进动作。</p></div>
         <div><b>客户作战建议</b><p class="small muted">基于客户画像和商机阶段，给出下一步该做什么、该找谁、该避开什么。</p></div>
         <div><b>客户作战简报</b><p class="small muted">见客户前的六段式准备：背景、行业痛点、决策人关心什么、中英文开场白、雷区。
-          <b>没有联网</b>，凡是推测的地方会标注「待核实」——宁可说不确定，也不编得像亲眼见过。</p></div>
+          部署在配了 functions/api/intel.js 的站上时会先查国内招采公告，配了 Tavily 再搜公司动态；
+          没联网也能用，推测处会标注「待核实」——宁可说不确定，也不编得像亲眼见过。</p></div>
         <div><b>话术军火</b><p class="small muted">把客户那句让你卡壳的原话粘进去，先从<b>你自己的话术库</b>里找参考，
           再让 AI 改写成一段能直接发出去的话。检索在本地完成，断网也能找到素材。</p></div>
       </div>

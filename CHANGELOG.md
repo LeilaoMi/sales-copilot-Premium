@@ -3,6 +3,21 @@
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 发版时同时修改 `package.json`、`js/core/store.js` 的 `VERSION` 和本文件，`node tools/test-version.js` 会校验三处一致。
 
+## [1.1.0] - 2026-12-13
+
+### 新增
+- 「客户作战简报」支持临时公司名：没建档也能直接填公司名（和可选行业）生成简报，不用先建一条空档案。生成后出现「存为新客户」，把公司名和行业带进新建客户弹窗。
+- 国内招采情报：Cloudflare Pages 上新增只读 `GET /api/intel`（`functions/api/intel.js`），并发查询全国公共资源交易平台与广东省公共资源交易平台，按标题过滤后随简报注入，来源逐条标注。不需要密钥。
+- `tools/probe-intel-sources.mjs`：手动实测各招采平台的可达性、耗时、返回结构与 WAF 拦截情况。
+
+### 变更
+- 联网情报改为三路并行（招采公告 / 公司动态 / 行业趋势），任意一路成功就生成，失败逐条说明。`AI.intelSearch` 不再抛异常，单文件版、自托管等没有 `/api/intel` 的部署下静默回到纯模型模式。
+- 中国招标投标公共服务平台、中国政府采购网、广东省政府采购智慧云平台实测不可用（405 / 403 / 连不通），没有接入；降级行为写进部署手册 2.5。
+
+### 测试
+- 新增 `tools/test-intel-api.mjs`（上游解析、错误隔离、超时、缓存、跨源去重、脏数据）与 `tools/test-intel.js`（三路聚合与降级、临时公司名提示词）。
+- CI 增加两步测试；Pages Functions 是 ESM，语法检查步骤跳过 `functions/`，改由测试直接 import 验证。
+
 ## [1.0.2] - 2026-11-07
 
 根据 CodeRabbit 对审计以来全部改动的补审（PR #21）修复。
