@@ -161,7 +161,6 @@ function pick(rows, q, ctx, map) {
   const items = [];
   rows.forEach(r => {
     const it = map(r);
-    it.source = '';
     if (!it.title || !relevant(it.title, q) || tooFarFuture(it.date, ctx.now())) return;
     items.push(it);
   });
