@@ -252,9 +252,9 @@
   /* ============================================================
    * 表单定义
    * ============================================================ */
-  function customerForm(c) {
+  function customerForm(c, preset) {
     const isNew = !c;
-    c = c || { level: 'B', status: '潜在', industry: '', source: '', nextFollowAt: S.addDays(S.todayStr(), 3) };
+    c = c || Object.assign({ level: 'B', status: '潜在', industry: '', source: '', nextFollowAt: S.addDays(S.todayStr(), 3) }, preset || {});
     openForm({
       title: isNew ? '新增客户' : '编辑客户 · ' + c.name,
       values: c,
@@ -286,6 +286,36 @@
         closeModal(); render();
       }
     });
+  }
+
+  /* 自由填写的行业套进固定的行业下拉：整词命中不了就用前两个字比一次
+   * （「医疗器械」→ 医疗健康、「制造装备」→ 制造业）。套不上就留空，
+   * 原文写进备注——硬塞「其他」会让人以为已经分好类了。 */
+  function guessIndustry(text) {
+    const t = String(text || '').trim();
+    if (!t) return '';
+    return S.INDUSTRIES.find(x => t.includes(x) || x.includes(t) || (x.length >= 2 && t.includes(x.slice(0, 2)))) || '';
+  }
+
+  /* 「存为新客户」只在临时公司名生成成功后才出现：
+   * 生成都失败了就先建一条空档案，等于给客户库添垃圾。 */
+  function showSaveCustomer(on, name) {
+    const b = document.querySelector('[data-action="ai-save-customer"]');
+    if (!b) return;
+    b.hidden = !on;
+    if (on) b.textContent = '存为新客户 · ' + (name || '');
+  }
+
+  /* 临时公司名输入块只在「作战简报 + 没选客户」时露出。
+   * 场景和客户两个下拉都走 change，在这里统一抹平；不重绘页面，
+   * 否则用户已经填进「补充要求」的内容会被清空。 */
+  function reflectIntelTemp() {
+    const wrap = $('#ai-temp-field');
+    if (!wrap) return;
+    const isIntel = ($('#ai-scenario') || {}).value === 'intel';
+    const hasCustomer = !!($('#ai-customer') || {}).value;
+    wrap.hidden = !isIntel || hasCustomer;
+    if (wrap.hidden) showSaveCustomer(false);
   }
 
   function dealForm(d, presetCustomerId) {
@@ -1549,28 +1579,33 @@
       const scenario = $('#ai-scenario').value;
       const customerId = $('#ai-customer').value;
       const extra = $('#ai-extra').value.trim();
-      filters.ai = { scenario, customerId };
+      const tempName = readVal('ai-temp-name');
+      const tempIndustry = readVal('ai-temp-industry');
+      /* 选了客户就以客户档案为准，临时公司名一律不生效——否则两份公司名
+       * 同时进提示词，模型会把 A 公司的商机写到 B 公司头上。 */
+      const temp = (!customerId && tempName) ? { name: tempName, industry: tempIndustry } : null;
+      filters.ai = { scenario, customerId, tempName, tempIndustry };
       const out = $('#ai-output');
       out.value = '正在生成，请稍候…';
+      showSaveCustomer(false);
       try {
-        /* 作战简报 + 配了 Tavily：先联网搜集真实情报再生成。
-         * 搜集失败不拦总——toast 说明原因，降级成纯模型模式继续出简报。 */
+        /* 作战简报：先联网搜集真实情报再生成（国内招采 + Tavily）。
+         * 哪一路失败都只记警告，降级成已拿到的部分或纯模型模式继续出简报。 */
         let webCtx = '';
-        if (scenario === 'intel' && AI.tavilyReady()) {
-          out.value = '正在联网搜集情报（Tavily 双查询：公司动态 + 行业痛点）…';
-          try {
-            const r = await AI.intelSearch(customerId);
-            webCtx = r.text;
-            if (r.note) toast(r.note, 'err');
-          } catch (e) {
-            toast('联网情报失败，改用纯模型模式：' + e.message, 'err');
-          }
+        if (scenario === 'intel' && (customerId || tempName)) {
+          out.value = '正在搜集情报（招采公告 + 网络搜索）…';
+          const r = await AI.intelSearch({ customerId, temp });
+          webCtx = r.text;
+          if (r.summary) toast(r.summary, 'ok', 4000);
+          r.warnings.forEach(w => toast(w, 'err', 6000));
           out.value = '正在生成，请稍候…';
         }
-        const prompt = AI.buildPrompt(scenario, customerId, extra, webCtx);
+        const prompt = AI.buildPrompt(scenario, customerId, extra, webCtx, temp);
         window._lastPrompt = prompt;
         const text = await AI.ask(prompt);
         out.value = text;
+        /* 临时公司名生成成功后，才给「存为新客户」：没生成出来之前建了也是一条空档案 */
+        if (temp) showSaveCustomer(true, temp.name);
       } catch (e) {
         out.value = '';
         toast('生成失败：' + e.message + '（可点击「复制提示词」手动到 AI 工具生成）', 'err');
@@ -1580,8 +1615,30 @@
       const scenario = $('#ai-scenario').value;
       const customerId = $('#ai-customer').value;
       const extra = $('#ai-extra').value.trim();
-      const prompt = AI.buildPrompt(scenario, customerId, extra);
+      const tempName = readVal('ai-temp-name');
+      const temp = (!customerId && tempName) ? { name: tempName, industry: readVal('ai-temp-industry') } : null;
+      const prompt = AI.buildPrompt(scenario, customerId, extra, '', temp);
       copyText(prompt).then(ok => toast(ok ? '提示词已复制，去你的 AI 工具粘贴即可' : '复制失败', ok ? 'ok' : 'err'));
+    },
+    /* 临时公司名生成的简报，一键沉淀成客户档案。
+     * 不直接 insert：销售往往要顺手补电话、联系人、分级，跳过表单就只能在客户库里
+     * 找回来再改一遍。这里把已填的公司名和行业带进新建客户弹窗，只补几项就存。 */
+    'ai-save-customer': () => {
+      const name = readVal('ai-temp-name') || filters.ai.tempName || '';
+      if (!name) { toast('先在上面填公司名', 'err'); return; }
+      const exists = S.list('customers').find(c => (c.name || '').trim() === name);
+      if (exists) {
+        toast('客户库里已有「' + name + '」，直接打开档案', 'ok');
+        customerForm(exists);
+        return;
+      }
+      const industry = readVal('ai-temp-industry') || filters.ai.tempIndustry || '';
+      const matched = guessIndustry(industry);
+      customerForm(null, {
+        name: name,
+        industry: matched,
+        note: industry && !matched ? '行业：' + industry : ''
+      });
     },
     'ai-copy-result': () => {
       const v = $('#ai-output').value;
@@ -1721,6 +1778,7 @@
           if (ta) ta.placeholder = '例：语气客气一点 / 突出 ROI / 催单但不显得急';
           if (lab) lab.textContent = '补充要求';
         }
+        reflectIntelTemp();
       }
       else if (cl.contains('stage-sel') || cl.contains('mstage-sel')) {
         S.setStage(e.target.dataset.id, e.target.value, true);
@@ -1730,7 +1788,7 @@
          * 漏一个就会出现「明明签了单却没让我记经验」的困惑 */
         maybeDebrief(S.get('deals', e.target.dataset.id));
       }
-      else if (id === 'ai-customer') { filters.ai.customerId = e.target.value; }
+      else if (id === 'ai-customer') { filters.ai.customerId = e.target.value; reflectIntelTemp(); }
       else if (id === 'sync-mode') { renderSyncStatus(); }
       else if (id === 'health-sensitivity') {
         Health.setSettings({ sensitivity: Number(e.target.value) || 1 });

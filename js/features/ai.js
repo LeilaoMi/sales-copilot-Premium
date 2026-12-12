@@ -151,7 +151,7 @@ window.AI = (() => {
   }
 
   /* ---------- Prompt 工厂 ---------- */
-  function buildPrompt(scenario, customerId, extra, webCtx) {
+  function buildPrompt(scenario, customerId, extra, webCtx, temp) {
     const now = S.fmtDateTime(new Date());
     let prompt = `[当前时间：${now}]\n`;
     prompt += `你是一名经验丰富的 B2B 销售顾问，擅长写跟进话术、销售周报、复盘分析和作战建议。回答要具体、可执行，不要用套话。\n\n`;
@@ -178,15 +178,14 @@ window.AI = (() => {
       prompt += customerContext(customerId, true);
       prompt += `\n要求：${extra || '输出：①客户决策链猜测 ②当前卡点 ③下一步 3 个具体动作（谁、什么时候、做什么）④风险提醒。'}`;
     }
-    /* ---------- 情报简报（新增）----------
-     * 同款项目是靠 Tavily 联网抓公司信息再让模型综合。
-     * 这里不接联网搜索：国内访问不稳、要再付一份钱，
-     * 而且销售自己搜比我接 API 准。
-     * 所以改成「模型自身知识 + 用户已经填的客户信息」，
+    /* ---------- 情报简报 ----------
+     * 联网情报（可选增强）：招采公告走同源 /api/intel，公司动态与行业趋势走 Tavily。
+     * 两样都没配时，退回「模型自身知识 + 用户已填的客户信息」，
      * 但必须明确标注待核实——**宁可说不确定，不能编得像真的**。 */
     else if (scenario === 'intel') {
-      prompt += '任务：为这家客户写一份作战简报。\n';
-      prompt += customerContext(customerId, true);
+      prompt += '任务：为这家公司写一份作战简报。\n';
+      /* 没建档的临时公司名走这里：和目标客户同样的信息位，只是没有商机与跟进史 */
+      prompt += customerId ? customerContext(customerId, true) : targetContext(temp);
       if (webCtx) prompt += '\n' + webCtx + '\n';
       prompt += `
 输出严格按这六段，每段一个小标题：
@@ -243,6 +242,18 @@ ${extra ? '\n补充要求：' + extra : ''}`;
 要求：不要模板腔，不要「感谢您的信任」这类废话。`;
     }
     return prompt;
+  }
+
+  /* 临时目标（还没建档的公司）：把用户填的公司名与行业拼成和 customerContext
+   * 同样读得懂的文本，六段式提示词的其余部分一行都不用改。 */
+  function targetContext(t) {
+    const name = String((t && t.name) || '').trim();
+    if (!name) return '（未指定公司，也没有客户档案：只能写通用行业简报，所有具体信息都必须标「待核实」）';
+    const industry = String((t && t.industry) || '').trim();
+    let s = `公司：${name}（临时输入，尚未建档）\n`;
+    s += `行业：${industry || '未填写'}\n`;
+    s += '联系人、分级、商机、历史跟进：暂无\n';
+    return s;
   }
 
   function customerContext(id, deep) {
@@ -561,34 +572,122 @@ ${extra ? '\n补充要求：' + extra : ''}`;
     return (data.results || []).map(r => ({ title: r.title || '', url: r.url || '', content: r.content || '' }));
   }
 
-  /* 双查询：公司业务+最新动态 / 行业趋势+痛点，和同款项目同一套拆法。
-   * 两路并行，谁失败都不断总——至少另一路还有货。 */
-  async function intelSearch(customerId) {
-    const c = customerId ? S.get('customers', customerId) : null;
-    const company = c ? (c.name || '').trim() : '';
-    const industry = c ? (c.industry || '').trim() : '';
-    const q1 = company ? company + ' 公司 业务 最新动态' : '';
-    const q2 = industry ? industry + ' 行业 趋势 痛点' : '';
-    if (!q1 && !q2) return { text: '', note: '客户没填公司名和行业，没法组搜索词，改用纯模型模式' };
+  /* ---------- 国内公开招采情报（同源 /api/intel）----------
+   * 全国公共资源交易平台、广东省公共资源交易平台都不给跨域头，
+   * 浏览器直连必被拦，所以由同源的 Pages Function 去取（functions/api/intel.js）。
+   *
+   * 三种部署下有三种表现，都不该打断生成：
+   *   Pages（有 Functions）→ 拿到招采公告；
+   *   单文件版（file://）→ 直接不发请求，省掉一次注定失败的等待；
+   *   自建 server.js / 纯静态→ /api/intel 返回 404，按「这一路失败」处理。
+   */
+  const INTEL_API = '/api/intel';
+  const INTEL_API_TIMEOUT = 12000;
+  function intelApiReady() {
+    return typeof location !== 'undefined' && /^https?:$/.test(location.protocol || '') && typeof fetch === 'function';
+  }
+  async function intelApiSearch(q) {
+    let resp;
+    try {
+      resp = await fetchT(INTEL_API + '?q=' + encodeURIComponent(q), { headers: { accept: 'application/json' } }, INTEL_API_TIMEOUT);
+    } catch (e) {
+      throw new Error('招采接口请求失败：' + ((e && e.message) || e));
+    }
+    if (!resp.ok) {
+      let msg = '招采接口返回 HTTP ' + resp.status;
+      try { const j = await resp.json(); if (j && j.error) msg = j.error; } catch (e2) {}
+      throw new Error(msg);
+    }
+    const data = await resp.json().catch(() => null);
+    if (!data || !Array.isArray(data.items)) throw new Error('招采接口返回格式不对');
+    return data;
+  }
+
+  /* 联网情报汇总。三个来源并行，谁成了用谁：
+   *   · 招采公告：按公司名查两家政府平台（标题匹配，已在服务端按标题过滤）
+   *   · 网络搜索（公司动态）：Tavily 配了 Key 才有
+   *   · 网络搜索（行业痛点）：填了行业才有
+   *
+   * 返回 { text, summary, warnings }：
+   *   text     拼好的联网情报，空串表示一条也没拿到（调用方照旧走纯模型模式）
+   *   summary  成功时给用户看的一行（抓到了什么）
+   *   warnings 失败或降级的说明，逐条给，不合并成一句
+   * 注意这里不抛异常：联网只增强简报，失败绝不能把生成流程拦下来。 */
+  async function intelSearch(opts) {
+    const o = opts || {};
+    const c = o.customerId ? S.get('customers', o.customerId) : null;
+    const t = (!c && o.temp) || {};
+    const company = String((c && c.name) || t.name || '').trim();
+    const industry = String((c && c.industry) || t.industry || '').trim();
+    const keyword = String(t.keyword || '').trim();
+    if (!company && !industry && !keyword) return { text: '', summary: '', warnings: [] };
 
     const jobs = [];
-    if (q1) jobs.push(tavilySearch(q1, 5));
-    if (q2) jobs.push(tavilySearch(q2, 5));
-    const settled = await Promise.allSettled(jobs);
-    const all = [];
-    const fails = [];
-    settled.forEach(r => {
-      if (r.status === 'fulfilled') all.push(...r.value);
-      else fails.push(String((r.reason && r.reason.message) || r.reason));
-    });
-    if (!all.length) throw new Error(fails[0] || 'Tavily 两个查询都没返回结果');
+    if (intelApiReady() && company) jobs.push({ kind: 'api', label: '招采公告', run: () => intelApiSearch(company) });
+    if (tavilyReady() && company) jobs.push({ kind: 'tv', label: '网络搜索', run: () => tavilySearch([company, keyword, '公司 业务 最新动态'].filter(Boolean).join(' '), 5) });
+    if (tavilyReady() && industry) jobs.push({ kind: 'tv', label: '行业搜索', run: () => tavilySearch(industry + ' 行业 趋势 痛点', 5) });
+    if (!jobs.length) return { text: '', summary: '', warnings: [] };
 
-    let text = '【联网搜集到的实时情报（Tavily 搜索，生成前刚抓的）】\n';
-    all.slice(0, 8).forEach((r, i) => {
-      text += '[' + (i + 1) + '] ' + r.title + '\n    ' + String(r.content).replace(/\s+/g, ' ').slice(0, 260) + '\n    来源：' + r.url + '\n';
+    const settled = await Promise.allSettled(jobs.map(j => j.run()));
+    const warnings = [];
+    const items = [];
+    const seen = new Set();
+    let apiCount = 0;
+    let tvCount = 0;
+    const push = (it) => {
+      const key = String(it.title || '').replace(/\s+/g, '').toLowerCase();
+      if (!key || seen.has(key)) return;
+      seen.add(key);
+      items.push(it);
+      if (it.tv) tvCount++; else apiCount++;
+    };
+
+    settled.forEach((r, i) => {
+      const job = jobs[i];
+      if (r.status === 'rejected') {
+        warnings.push(job.label + '失败：' + String((r.reason && r.reason.message) || r.reason));
+        return;
+      }
+      if (job.kind === 'api') {
+        const v = r.value || {};
+        const names = {};
+        (v.sources || []).forEach(s => {
+          names[s.id] = s.name || s.id;
+          if (s.status !== 'ok') warnings.push((s.name || s.id) + '不可用：' + (s.error || s.status));
+          /* 平台返回了东西，但标题里一条都不含检索词（广东平台是模糊匹配，常这样）。
+           * 全部剔除了就得说一声，否则用户只会以为「这家公司没招标」。 */
+          else if (!s.count && s.filtered > 0) warnings.push((s.name || s.id) + '返回 ' + s.filtered + ' 条，标题都不含「' + company + '」，已全部剔除（可换简称或全称再试）');
+        });
+        (v.items || []).forEach(it => push({
+          title: it.title,
+          url: it.url || '',
+          meta: [it.type, it.region, it.date].filter(Boolean).join(' ｜ '),
+          origin: names[it.source] || it.source || '招采平台'
+        }));
+      } else {
+        (r.value || []).forEach(x => push({
+          title: x.title, url: x.url || '', meta: '', origin: '网络搜索（Tavily）', content: x.content || '', tv: true
+        }));
+      }
     });
-    const note = fails.length ? ('其中一路查询失败，用了另一路的结果：' + fails[0]) : '';
-    return { text, note };
+
+    if (!items.length) return { text: '', summary: '', warnings: warnings };
+
+    /* 最多给模型 8 条：再多提示词被长文挤占，模型反而抓不住重点 */
+    const shown = items.slice(0, 8);
+    let text = '【联网搜集到的实时情报（生成前刚抓的）】\n';
+    shown.forEach((it, i) => {
+      text += '[' + (i + 1) + '] ' + it.title + '\n';
+      if (it.meta) text += '    ' + it.meta + '\n';
+      if (it.content) text += '    ' + String(it.content).replace(/\s+/g, ' ').slice(0, 260) + '\n';
+      text += '    来源：' + it.origin + (it.url ? ' · ' + it.url : '') + '\n';
+    });
+    if (company) text += '（以上招采公告按检索词「' + company + '」在标题里匹配，未匹配的已剔除）\n';
+
+    const parts = [];
+    if (apiCount) parts.push('招采公告 ' + apiCount + ' 条');
+    if (tvCount) parts.push('网络搜索 ' + tvCount + ' 条');
+    return { text: text, summary: '已抓到' + parts.join('、'), warnings: warnings };
   }
 
   /* ---------- 会话深度解析（AI 挡位的 digest）----------
