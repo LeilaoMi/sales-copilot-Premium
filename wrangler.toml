@@ -11,12 +11,17 @@
 # Pages 不认 wrangler.toml 里的 [[headers]]（那是 Workers / Static Assets 的写法）。
 # Pages 的缓存与安全头写在 deploy/_headers，构建时复制成 public/_headers。改规则只改 deploy/ 那份。
 #
-# 【这是纯静态部署，没有后端】
-# 项目里没有 functions/ 目录，是有意的。
-# 也就是说 Pages 上**不存在 /api/sync 这个接口**，
+# 【页面上没有同步后端，只有一个只读的招采情报接口】
+# 项目里只有一个 functions/ 目录，就是 functions/api/intel.js：
+# 它把「客户作战简报」的公司名转给两家公开的招采平台查询，
+# 纯只读、不鉴权、不存任何数据，也不是同步后端。
+# 也就是说 Pages 上**仍然不存在 /api/sync 这个接口**，
 # 仓库里的 server.js 在这里跑不起来（Pages 不给跑 Node 进程）。
 # 所以在 Pages 上使用云同步，必须在应用「设置」里把同步方式选成
 # Supabase 那条路，选「自建 / 兼容服务器」一定是连不上的。
+#
+# functions/ 必须在仓库根目录（不是 public/）：Pages 的函数目录按项目根约定，
+# `wrangler pages deploy public` 与 Git 集成构建都会自动带上它。
 # 详细步骤见 DEPLOY.md。
 # ============================================================
 

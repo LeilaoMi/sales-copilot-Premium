@@ -1,6 +1,6 @@
 # 销冠助手 · 部署手册
 
-适用版本 1.0.2。照步骤操作即可，每处关键设置都写了原因。
+适用版本 1.1.0。照步骤操作即可，每处关键设置都写了原因。
 
 > 本软件保留所有权利，以下内容供作者及获授权者部署使用，见仓库根目录 `LICENSE`。
 
@@ -16,6 +16,8 @@
 | Vercel | ✅ | ❌ | Supabase 空间 / Supabase 账号 |
 | 腾讯云 EdgeOne Pages | ✅ | ✅ 云函数提供 | 自建 / 兼容服务器 |
 | 自有服务器 `node server/server.js` | ✅ | ✅ | 任意 |
+
+Cloudflare Pages 上还有一个只读的 `/api/intel`（Pages Function），给「客户作战简报」查国内公开招采公告，不需要密钥、不存任何数据。它只在 Pages 上存在：Vercel、EdgeOne、自托管都没有，那些部署下应用会自动退回纯模型 / Tavily 模式，见 2.5。
 
 **最常见的错误**：部署到静态托管后，同步方式还停在「自建 / 兼容服务器」。页面正常，但同步胶囊一直灰色。
 
@@ -135,7 +137,17 @@ npx wrangler pages deploy public
 
 `wrangler.toml` 已写好项目名 `sales-copilot-premium` 和输出目录。报 `Project not found [code: 8000007]` 时，用 `npx wrangler pages project list` 核对后修改 `wrangler.toml` 的 `name`。
 
-### 2.5 自定义域名
+### 2.5 `/api/intel`（招采情报，只读）
+
+`functions/api/intel.js` 是 Pages Function，把「客户作战简报」里的公司名转给两家公开平台查询，返回统一的 JSON：
+
+- `GET /api/intel?q=迈瑞` → `{ ok, q, at, items[], sources[] }`；`items` 最多 20 条，`sources` 说明每一家的状态（`ok` / `error` / `timeout`）、条数与耗时。
+- 只接实测可用的两家：全国公共资源交易平台（`www.ggzy.gov.cn`）、广东省公共资源交易平台（`ygp.gdzwfw.gov.cn`）。中国招标投标公共服务平台、中国政府采购网、广东省政府采购智慧云平台实测被 WAF 拦或连不通，没有接入。
+- 目录约定：`functions/` 必须在**仓库根目录**（不是 `public/`）。用的是 Pages 的默认约定，`wrangler pages deploy public` 会自动带上它，Git 集成构建也会自动识别。
+- 结果在 Function 实例内缓存 5 分钟，因为广东平台 60 秒内请求过多会返回 429。
+- 验证：部署后打开 `https://你的域名/api/intel?q=迈瑞`，应看到 `"ok": true` 和两条 `sources`。`/api/sync` 在 Pages 上仍然不存在，两件事互不影响。
+
+### 2.6 自定义域名
 
 **Custom domains** 中添加域名。`*.pages.dev` 子域由项目名决定且无法修改，只作预览用。线上域名为 `https://sales.leilaomi.cc.cd`。
 
