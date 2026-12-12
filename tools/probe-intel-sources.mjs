@@ -81,7 +81,7 @@ await hit('gd', 'https://ygp.gdzwfw.gov.cn/ggzy-portal/search/v2/items', {
 header('中国招标投标公共服务平台（实测会被 WAF 拦）');
 await hit('cebpubservice', 'https://www.cebpubservice.com/', { method: 'GET' }, (_j, body, res) => ({
   verdict: res.status === 405 ? '405（Tengine/阿里云 WAF 前置，GET 一律拒绝）' : '非预期状态',
-  note: body.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').slice(0, 80)
+  note: body.replace(/<\/?[a-zA-Z][^<>]{0,80}>/g, ' ').replace(/\s+/g, ' ').slice(0, 80)
 }));
 
 header('中国政府采购网（实测 403）');

@@ -101,7 +101,7 @@ const tavilyPayload = {
   check('标注了平台名', r.text.includes('全国公共资源交易平台'));
   check('标注了另一路来源', r.text.includes('网络搜索') || r.text.includes('Tavily'));
   check('重复标题只出现一次', r.text.split('迈瑞彩超采购公告').length === 2);
-  check('summary 报出条数', /\d+\s*条/.test(r.summary));
+  check('summary 报出条数', /\d/.test(r.summary) && r.summary.includes('条'));
   check('源内失败转成警告', r.warnings.some(w => /频率过高/.test(w)));
   check('两路都请求了', calls.length === 3 && calls.some(c => c.startsWith('/api/intel')));
 

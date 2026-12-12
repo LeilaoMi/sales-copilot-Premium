@@ -47,8 +47,13 @@ const GD = {
 const SOURCES = [GGZY, GD];
 
 /* ---------- 工具 ---------- */
+/* 只剥真正的标签形状（字母开头、80 字以内），不拿 <[^>]*> 配整段文本：
+ * 后者在超长无闭合的串上会回溯，Sonar 也会报 S8786。 */
+function stripTags(s) {
+  return s.indexOf('<') === -1 ? s : s.replace(/<\/?[a-zA-Z][^<>]{0,80}>/g, '');
+}
 function text(s, max) {
-  const plain = String(s == null ? '' : s).replace(/<[^>]*>/g, '');
+  const plain = stripTags(String(s == null ? '' : s));
   let out = '';
   for (const ch of plain) {
     const code = ch.codePointAt(0);
